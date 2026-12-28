@@ -1,0 +1,233 @@
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'orders.dart' show peso, dateKey, dayLabel, todayKey;
+import 'theme.dart';
+
+/// Owner only: personal money in and out, kept apart from the business.
+class LedgerScreen extends StatefulWidget {
+  const LedgerScreen({super.key, required this.api});
+  final Api api;
+  @override
+  State<LedgerScreen> createState() => _LedgerScreenState();
+}
+
+class _LedgerScreenState extends State<LedgerScreen> {
+  DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
+  Map<String, dynamic>? data;
+  String? error;
+
+  String get monthKey => dateKey(month).substring(0, 7);
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final asked = monthKey;
+    setState(() => error = null);
+    try {
+      final r = await widget.api.ledger(asked);
+      if (mounted && asked == monthKey) setState(() => data = r);
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  void move(int by) {
+    month = DateTime(month.year, month.month + by);
+    data = null;
+    load();
+  }
+
+  Future<void> edit([Map<String, dynamic>? entry]) async {
+    final changed = await showDialog<bool>(
+        context: context,
+        builder: (_) => _EntryDialog(api: widget.api, entry: entry));
+    if (changed == true) await load();
+  }
+
+  Widget total(String label, num value) => Card(
+        child: ListTile(
+          title: Text(label),
+          trailing: Text(peso(value),
+              style:
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final items = List<Map<String, dynamic>>.from(data?['items'] ?? []);
+    num sum(String type) => items
+        .where((e) => e['type'] == type)
+        .fold<num>(0, (s, e) => s + (e['amount'] as num));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Personal ledger')),
+      floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => edit(),
+          icon: const Icon(Icons.add),
+          label: const Text('Add entry')),
+      body: centered(ListView(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 88),
+          children: [
+            Row(children: [
+              IconButton(
+                  onPressed: () => move(-1),
+                  icon: const Icon(Icons.chevron_left)),
+              Expanded(
+                  child: Text(monthKey,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.bold))),
+              IconButton(
+                  onPressed: monthKey == todayKey().substring(0, 7)
+                      ? null
+                      : () => move(1),
+                  icon: const Icon(Icons.chevron_right)),
+            ]),
+            if (error != null)
+              TextButton(onPressed: load, child: Text('$error\nTry again'))
+            else if (data == null)
+              const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()))
+            else ...[
+              total('Balance (all time)', data!['balance']),
+              total('Money in this month', sum('IN')),
+              total('Money out this month', sum('OUT')),
+              for (final e in items)
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                        e['type'] == 'IN'
+                            ? Icons.south_west
+                            : Icons.north_east,
+                        color: e['type'] == 'IN' ? Colors.green : Colors.red),
+                    title: Text('${e['item']}'),
+                    subtitle: Text(dayLabel('${e['date']}')),
+                    trailing: Text(peso(e['amount'])),
+                    onTap: () => edit(e),
+                  ),
+                ),
+            ],
+          ])),
+    );
+  }
+}
+
+class _EntryDialog extends StatefulWidget {
+  const _EntryDialog({required this.api, this.entry});
+  final Api api;
+  final Map<String, dynamic>? entry;
+  @override
+  State<_EntryDialog> createState() => _EntryDialogState();
+}
+
+class _EntryDialogState extends State<_EntryDialog> {
+  late final String id = widget.entry?['id'] as String? ??
+      'G${DateTime.now().millisecondsSinceEpoch}';
+  late final item =
+      TextEditingController(text: '${widget.entry?['item'] ?? ''}');
+  late final amount =
+      TextEditingController(text: '${widget.entry?['amount'] ?? ''}');
+  late String type = '${widget.entry?['type'] ?? 'OUT'}';
+  late String date = '${widget.entry?['date'] ?? todayKey()}';
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    item.dispose();
+    amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> run(Future<void> Function() action) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await action();
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = e is ApiException ? e.message : 'No reply from the server.';
+        });
+      }
+    }
+  }
+
+  void save() {
+    final value = num.tryParse(amount.text.trim().replaceAll(',', ''));
+    if (item.text.trim().isEmpty || value == null || value <= 0) {
+      setState(() => error = 'Enter what it was for and the amount.');
+      return;
+    }
+    run(() => widget.api
+        .saveLedger(id, date, type, item.text.trim(), value));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.entry == null ? 'Add entry' : 'Edit entry'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'IN', label: Text('Money in')),
+                ButtonSegment(value: 'OUT', label: Text('Money out')),
+              ],
+              selected: {type},
+              onSelectionChanged: (v) => setState(() => type = v.first),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: item, decoration: field('For what')),
+            const SizedBox(height: 12),
+            TextField(
+                controller: amount,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: field('Amount')),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final now = DateTime.now();
+                final d = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.parse(date),
+                    firstDate: DateTime(now.year - 2),
+                    lastDate: now);
+                if (d != null) setState(() => date = dateKey(d));
+              },
+              icon: const Icon(Icons.calendar_today),
+              label: Text(date),
+            ),
+            if (error != null)
+              Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(error!,
+                      style: const TextStyle(color: Colors.red))),
+          ]),
+        ),
+        actions: [
+          if (widget.entry != null)
+            TextButton(
+                onPressed:
+                    busy ? null : () => run(() => widget.api.deleteLedger(id)),
+                child:
+                    const Text('Delete', style: TextStyle(color: Colors.red))),
+          TextButton(
+              onPressed: busy ? null : () => Navigator.of(context).pop(),
+              child: const Text('Back')),
+          TextButton(
+              onPressed: busy ? null : save,
+              child: Text(busy ? 'Saving...' : 'Save')),
+        ],
+      );
+}
