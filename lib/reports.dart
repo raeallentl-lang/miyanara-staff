@@ -21,6 +21,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Map<String, dynamic>? data;
   List<Map<String, dynamic>> unpaid = [];
   String? error;
+  bool updating = false;
 
   @override
   void initState() {
@@ -61,19 +62,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
     setState(() {
       data = null;
       error = null;
+      updating = true;
     });
+    void show(Map<String, dynamic> r, Map<String, dynamic> d) {
+      data = r;
+      unpaid = allOrders(d).where((o) => owing(o) > 0).toList()..sort(byNeeded);
+    }
+
     try {
+      // The last figures for these dates show first
+      final old = await widget.api.saved('report:$from:$to');
+      final oldOrders = await widget.api.cachedOrders();
+      if (!mounted || asked != '$from $to') return;
+      if (old != null && oldOrders != null) {
+        setState(() => show(old, oldOrders));
+      }
       final r = await widget.api.report(from, to);
       final d = await widget.api.orders();
       // A slower reply for an earlier choice is ignored
       if (!mounted || asked != '$from $to') return;
       setState(() {
-        data = r;
-        unpaid = allOrders(d).where((o) => owing(o) > 0).toList()
-          ..sort(byNeeded);
+        updating = false;
+        show(r, d);
       });
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) {
+        setState(() {
+          updating = false;
+          error = '$e';
+        });
+      }
     }
   }
 
@@ -161,6 +179,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             child: Text('$from  to  $to',
                 style: const TextStyle(color: muted)),
           ),
+          if (updating && data != null) const LinearProgressIndicator(),
           if (error != null)
             TextButton(onPressed: load, child: Text('$error\nTry again'))
           else if (data == null)

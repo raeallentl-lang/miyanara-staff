@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'outbox.dart';
 import 'orders.dart' show peso, dateKey, dayLabel, todayKey;
 import 'theme.dart';
 
@@ -36,7 +37,18 @@ class _ExpensesTabState extends State<ExpensesTab> {
   @override
   void initState() {
     super.initState();
+    outbox.addListener(redraw);
+    outbox.done.addListener(load);
     load();
+  }
+
+  void redraw() => setState(() {});
+
+  @override
+  void dispose() {
+    outbox.removeListener(redraw);
+    outbox.done.removeListener(load);
+    super.dispose();
   }
 
   @override
@@ -79,19 +91,18 @@ class _ExpensesTabState extends State<ExpensesTab> {
   }
 
   Future<void> edit([Map<String, dynamic>? entry]) async {
-    final changed = await showDialog<bool>(
+    await showDialog<bool>(
         context: context,
         builder: (_) =>
             ExpenseDialog(api: widget.api, entry: entry, names: names));
-    if (changed == true) {
-      await load();
-      await widget.onChanged();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = items;
+    final list = items == null
+        ? null
+        : outbox.apply(items!,
+            save: 'saveExpense', delete: 'deleteExpense', month: monthKey);
     final total =
         (list ?? []).fold<num>(0, (sum, e) => sum + (e['amount'] as num));
     final rows = list ?? const <Map<String, dynamic>>[];
@@ -203,7 +214,6 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
   late final amount =
       TextEditingController(text: '${widget.entry?['amount'] ?? ''}');
   late String date = '${widget.entry?['date'] ?? todayKey()}';
-  bool busy = false;
   String? error;
 
   @override
@@ -213,31 +223,20 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
     super.dispose();
   }
 
-  Future<void> run(Future<void> Function() action) async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await action();
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = e is ApiException ? e.message : 'No reply. Please try again.';
-        });
-      }
-    }
-  }
-
   void save() {
     final value = num.tryParse(amount.text.trim().replaceAll(',', ''));
     if (item.text.trim().isEmpty || value == null || value <= 0) {
       setState(() => error = 'Enter the item and the amount.');
       return;
     }
-    run(() => widget.api.saveExpense(id, date, item.text.trim(), value));
+    outbox.add('Expense ${item.text.trim()} ${peso(value)}', {
+      'action': 'saveExpense',
+      'id': id,
+      'date': date,
+      'item': item.text.trim(),
+      'amount': value,
+    });
+    Navigator.of(context).pop(true);
   }
 
   Future<void> remove() async {
@@ -256,7 +255,10 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
         ],
       ),
     );
-    if (sure == true) await run(() => widget.api.deleteExpense(id));
+    if (sure != true || !mounted) return;
+    outbox.add('Delete expense ${widget.entry!['item']}',
+        {'action': 'deleteExpense', 'id': id});
+    Navigator.of(context).pop(true);
   }
 
   Future<void> pickDate() async {
@@ -311,14 +313,12 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
       actions: [
         if (editing)
           TextButton(
-              onPressed: busy ? null : remove,
+              onPressed: remove,
               child: const Text('Delete', style: TextStyle(color: Colors.red))),
         TextButton(
-            onPressed: busy ? null : () => Navigator.of(context).pop(false),
+            onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Back')),
-        TextButton(
-            onPressed: busy ? null : save,
-            child: Text(busy ? 'Saving...' : 'Save')),
+        TextButton(onPressed: save, child: const Text('Save')),
       ],
     );
   }

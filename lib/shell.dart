@@ -12,6 +12,7 @@ import 'ledger.dart';
 import 'menu.dart';
 import 'new_order.dart';
 import 'orders.dart';
+import 'outbox.dart';
 import 'push.dart';
 import 'reports.dart';
 import 'staff.dart';
@@ -47,11 +48,15 @@ class _ShellState extends State<Shell> {
     lifecycle = AppLifecycleListener(onResume: load);
     registerIfAllowed(widget.api);
     ordersChanged.addListener(redraw);
+    outbox.addListener(redraw);
+    outbox.done.addListener(load);
+    outbox.start(widget.api);
     // Keeps the lists fresh by itself while the app is on screen
     timer = Timer.periodic(const Duration(minutes: 2), (_) {
       final state = WidgetsBinding.instance.lifecycleState;
       if (state == null || state == AppLifecycleState.resumed) {
         load(quiet: true);
+        outbox.send(retry: true);
       }
     });
   }
@@ -62,6 +67,8 @@ class _ShellState extends State<Shell> {
     lifecycle.dispose();
     timer.cancel();
     ordersChanged.removeListener(redraw);
+    outbox.removeListener(redraw);
+    outbox.done.removeListener(load);
     super.dispose();
   }
 
@@ -117,6 +124,12 @@ class _ShellState extends State<Shell> {
   }
 
   Future<void> signOut() async {
+    if (outbox.jobs.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Something is not saved yet. Wait, or discard it, then sign out.')));
+      return;
+    }
     await unregister(widget.api);
     await widget.api.signOut();
     widget.onSignedOut();
@@ -141,19 +154,17 @@ class _ShellState extends State<Shell> {
       ),
     );
     if (choice == null || !mounted) return;
-    bool? saved;
     if (choice == 'order') {
-      saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      await Navigator.of(context).push<bool>(MaterialPageRoute(
           builder: (_) => NewOrderScreen(api: widget.api)));
     } else if (choice == 'cashier' && summary?['sales'] != null) {
-      saved = await showDialog<bool>(
+      await showDialog<bool>(
           context: context,
           builder: (_) => CashierDialog(api: widget.api, summary: summary!));
     } else if (choice == 'expense') {
-      saved = await showDialog<bool>(
+      await showDialog<bool>(
           context: context, builder: (_) => ExpenseDialog(api: widget.api));
     }
-    if (saved == true) await load();
   }
 
   /// A row in More that opens a screen, then reloads on the way back.
@@ -260,6 +271,7 @@ class _ShellState extends State<Shell> {
       ]),
       body: Column(children: [
         if (loading) const LinearProgressIndicator(),
+        OutboxBar(api: widget.api),
         if (error != null)
           MaterialBanner(content: Text(error!), actions: [
             TextButton(onPressed: load, child: const Text('Try again')),
@@ -270,12 +282,9 @@ class _ShellState extends State<Shell> {
       ]),
       floatingActionButton: owner && pages[current].$1 == 'Orders'
           ? FloatingActionButton.extended(
-              onPressed: () async {
-                final saved = await Navigator.of(context).push<bool>(
-                    MaterialPageRoute(
-                        builder: (_) => NewOrderScreen(api: widget.api)));
-                if (saved == true) await load();
-              },
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<bool>(
+                      builder: (_) => NewOrderScreen(api: widget.api))),
               icon: const Icon(Icons.add),
               label: const Text('New order'),
             )

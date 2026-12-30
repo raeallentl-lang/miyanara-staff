@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'outbox.dart';
 import 'orders.dart' show peso, dateKey, dayLabel, todayKey;
 import 'theme.dart';
 
@@ -22,13 +23,29 @@ class _LedgerScreenState extends State<LedgerScreen> {
   @override
   void initState() {
     super.initState();
+    outbox.addListener(redraw);
+    outbox.done.addListener(load);
     load();
+  }
+
+  void redraw() => setState(() {});
+
+  @override
+  void dispose() {
+    outbox.removeListener(redraw);
+    outbox.done.removeListener(load);
+    super.dispose();
   }
 
   Future<void> load() async {
     final asked = monthKey;
     setState(() => error = null);
     try {
+      if (data == null) {
+        final old = await widget.api.saved('ledger:$asked');
+        if (!mounted || asked != monthKey) return;
+        if (old != null) setState(() => data = old);
+      }
       final r = await widget.api.ledger(asked);
       if (mounted && asked == monthKey) setState(() => data = r);
     } catch (e) {
@@ -43,10 +60,9 @@ class _LedgerScreenState extends State<LedgerScreen> {
   }
 
   Future<void> edit([Map<String, dynamic>? entry]) async {
-    final changed = await showDialog<bool>(
+    await showDialog<bool>(
         context: context,
         builder: (_) => _EntryDialog(api: widget.api, entry: entry));
-    if (changed == true) await load();
   }
 
   Widget total(String label, num value) => Card(
@@ -60,7 +76,13 @@ class _LedgerScreenState extends State<LedgerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final items = List<Map<String, dynamic>>.from(data?['items'] ?? []);
+    final kept = List<Map<String, dynamic>>.from(data?['items'] ?? []);
+    final items = outbox.apply(kept,
+        save: 'saveLedger', delete: 'deleteLedger', month: monthKey);
+    num net(List<Map<String, dynamic>> list) => list.fold<num>(
+        0,
+        (s, e) =>
+            s + (e['type'] == 'IN' ? 1 : -1) * (e['amount'] as num));
     num sum(String type) => items
         .where((e) => e['type'] == type)
         .fold<num>(0, (s, e) => s + (e['amount'] as num));
@@ -73,6 +95,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
       body: centered(ListView(
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 88),
           children: [
+            OutboxBar(api: widget.api),
             Row(children: [
               IconButton(
                   onPressed: () => move(-1),
@@ -95,7 +118,8 @@ class _LedgerScreenState extends State<LedgerScreen> {
                   padding: EdgeInsets.all(32),
                   child: Center(child: CircularProgressIndicator()))
             else ...[
-              total('Balance (all time)', data!['balance']),
+              total('Balance (all time)',
+                  (data!['balance'] as num) + net(items) - net(kept)),
               total('Money in this month', sum('IN')),
               total('Money out this month', sum('OUT')),
               for (final e in items)
@@ -135,7 +159,6 @@ class _EntryDialogState extends State<_EntryDialog> {
       TextEditingController(text: '${widget.entry?['amount'] ?? ''}');
   late String type = '${widget.entry?['type'] ?? 'OUT'}';
   late String date = '${widget.entry?['date'] ?? todayKey()}';
-  bool busy = false;
   String? error;
 
   @override
@@ -145,32 +168,27 @@ class _EntryDialogState extends State<_EntryDialog> {
     super.dispose();
   }
 
-  Future<void> run(Future<void> Function() action) async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await action();
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = e is ApiException ? e.message : 'No reply from the server.';
-        });
-      }
-    }
-  }
-
   void save() {
     final value = num.tryParse(amount.text.trim().replaceAll(',', ''));
     if (item.text.trim().isEmpty || value == null || value <= 0) {
       setState(() => error = 'Enter what it was for and the amount.');
       return;
     }
-    run(() => widget.api
-        .saveLedger(id, date, type, item.text.trim(), value));
+    outbox.add('Ledger ${item.text.trim()} ${peso(value)}', {
+      'action': 'saveLedger',
+      'id': id,
+      'date': date,
+      'type': type,
+      'item': item.text.trim(),
+      'amount': value,
+    });
+    Navigator.of(context).pop(true);
+  }
+
+  void remove() {
+    outbox.add('Delete ledger entry ${widget.entry!['item']}',
+        {'action': 'deleteLedger', 'id': id});
+    Navigator.of(context).pop(true);
   }
 
   @override
@@ -218,16 +236,13 @@ class _EntryDialogState extends State<_EntryDialog> {
         actions: [
           if (widget.entry != null)
             TextButton(
-                onPressed:
-                    busy ? null : () => run(() => widget.api.deleteLedger(id)),
+                onPressed: remove,
                 child:
                     const Text('Delete', style: TextStyle(color: Colors.red))),
           TextButton(
-              onPressed: busy ? null : () => Navigator.of(context).pop(),
+              onPressed: () => Navigator.of(context).pop(),
               child: const Text('Back')),
-          TextButton(
-              onPressed: busy ? null : save,
-              child: Text(busy ? 'Saving...' : 'Save')),
+          TextButton(onPressed: save, child: const Text('Save')),
         ],
       );
 }

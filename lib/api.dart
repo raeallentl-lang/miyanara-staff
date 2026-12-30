@@ -7,8 +7,9 @@ const apiUrl = String.fromEnvironment('API_URL');
 const firebaseKey = String.fromEnvironment('FIREBASE_API_KEY');
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.signedOut = false});
+  ApiException(this.message, {this.signedOut = false, this.code = ''});
   final String message;
+  final String code; // the server's short name for what was wrong
   final bool signedOut;
   @override
   String toString() => message;
@@ -39,6 +40,12 @@ class Api {
       throw ApiException('Wrong email or password, or too many tries.');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final prefs = await SharedPreferences.getInstance();
+    // Unsent saves belong to one account only
+    if (prefs.getString('lastEmail') != email.toLowerCase()) {
+      await prefs.remove('outbox');
+      await prefs.setString('lastEmail', email.toLowerCase());
+    }
     await _forget();
     await _save(data['idToken'], data['refreshToken'], data['expiresIn']);
   }
@@ -131,25 +138,15 @@ class Api {
   Future<void> setStage(Map<String, dynamic> o, String stage) =>
       _call({'action': 'setStage', ..._ref(o), 'stage': stage});
 
-  Future<Map<String, dynamic>> report(String from, String to) =>
-      _call({'action': 'report', 'from': from, 'to': to});
+  Future<Map<String, dynamic>> send(Map<String, dynamic> request) =>
+      _call(request);
 
-  Future<Map<String, dynamic>> ledger(String month) =>
-      _call({'action': 'ledger', 'month': month});
+  Future<Map<String, dynamic>> report(String from, String to) async => _keep(
+      'report:$from:$to',
+      await _call({'action': 'report', 'from': from, 'to': to}));
 
-  Future<void> saveLedger(
-          String id, String date, String type, String item, num amount) =>
-      _call({
-        'action': 'saveLedger',
-        'id': id,
-        'date': date,
-        'type': type,
-        'item': item,
-        'amount': amount,
-      });
-
-  Future<void> deleteLedger(String id) =>
-      _call({'action': 'deleteLedger', 'id': id});
+  Future<Map<String, dynamic>> ledger(String month) async => _keep(
+      'ledger:$month', await _call({'action': 'ledger', 'month': month}));
 
   Future<Map<String, dynamic>> staff(String change, String email) =>
       _call({'action': 'staff', 'change': change, 'email': email});
@@ -210,14 +207,8 @@ class Api {
             'confirm': confirm
           }));
 
-  Future<Map<String, dynamic>> saveCashier(String date, num amount) =>
-      _call({'action': 'saveCashier', 'date': date, 'amount': amount});
-
-  Future<Map<String, dynamic>> orderOptions() =>
-      _call({'action': 'orderOptions'});
-
-  Future<Map<String, dynamic>> saveOrder(Map<String, dynamic> order) =>
-      _call({'action': 'saveOrder', ...order});
+  Future<Map<String, dynamic>> orderOptions() async =>
+      _keep('orderOptions', await _call({'action': 'orderOptions'}));
 
   Future<void> saveDevice(String token) =>
       _call({'action': 'saveDevice', 'token': token});
@@ -230,18 +221,6 @@ class Api {
   Future<Map<String, dynamic>> expenses(String month) async => _keep(
       'expenses:$month',
       await _call({'action': 'expenses', 'month': month}));
-
-  Future<void> saveExpense(String id, String date, String item, num amount) =>
-      _call({
-        'action': 'saveExpense',
-        'id': id,
-        'date': date,
-        'item': item,
-        'amount': amount,
-      });
-
-  Future<void> deleteExpense(String id) =>
-      _call({'action': 'deleteExpense', 'id': id});
 
   static const _errors = {
     'BAD_RANGE': 'Pick the dates again.',
@@ -293,6 +272,7 @@ class Api {
           signedOut: true);
     }
     throw ApiException(
-        _errors[data['error']] ?? 'Server error: ${data['error']}');
+        _errors[data['error']] ?? 'Server error: ${data['error']}',
+        code: '${data['error']}');
   }
 }

@@ -73,6 +73,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Future<void> load() async {
     setState(() => error = null);
     try {
+      if (customers == null) {
+        final old = await widget.api.cachedOrders();
+        if (mounted && old != null) {
+          setState(() => customers = customersFrom(allOrders(old)));
+        }
+      }
       final d = await widget.api.orders();
       if (mounted) setState(() => customers = customersFrom(allOrders(d)));
     } catch (e) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'outbox.dart';
 import 'orders.dart' show peso;
 import 'theme.dart';
 
@@ -17,7 +18,6 @@ class CashierDialog extends StatefulWidget {
 class _CashierDialogState extends State<CashierDialog> {
   final amount = TextEditingController();
   late String date = '${widget.summary['today']}';
-  bool busy = false;
   String? error;
 
   num? get saved => (widget.summary['cashierDays'] as Map?)?[date] as num?;
@@ -48,27 +48,19 @@ class _CashierDialogState extends State<CashierDialog> {
     });
   }
 
-  Future<void> submit() async {
+  void submit() {
     final value = num.tryParse(amount.text.trim().replaceAll(',', ''));
     if (value == null || value < 0) {
       setState(() => error = 'Enter the total, numbers only.');
       return;
     }
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await widget.api.saveCashier(date, value);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = e is ApiException ? e.message : 'Could not save. Try again.';
-        });
-      }
-    }
+    outbox.add('Cashier sales $date ${peso(value)}',
+        {'action': 'saveCashier', 'date': date, 'amount': value});
+    // Shown on Home at once; the server's figures replace it shortly
+    final s = widget.summary;
+    (s['cashierDays'] as Map?)?[date] = value;
+    if (date == s['today']) s['sales']?['today']?['cashier'] = value;
+    Navigator.of(context).pop(true);
   }
 
   @override
@@ -78,7 +70,7 @@ class _CashierDialogState extends State<CashierDialog> {
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           OutlinedButton.icon(
-              onPressed: busy ? null : pickDate,
+              onPressed: pickDate,
               icon: const Icon(Icons.calendar_today),
               label: Text(date)),
           const SizedBox(height: 12),
@@ -102,11 +94,9 @@ class _CashierDialogState extends State<CashierDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: busy ? null : () => Navigator.of(context).pop(false),
+            onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Back')),
-        TextButton(
-            onPressed: busy ? null : submit,
-            child: Text(busy ? 'Saving...' : 'Save')),
+        TextButton(onPressed: submit, child: const Text('Save')),
       ],
     );
   }

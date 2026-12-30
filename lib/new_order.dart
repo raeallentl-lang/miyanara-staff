@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'orders.dart';
+import 'outbox.dart';
 import 'theme.dart';
 
 /// Owner only: records an order that did not come through Messenger.
 class NewOrderScreen extends StatefulWidget {
-  const NewOrderScreen({super.key, required this.api});
+  const NewOrderScreen({super.key, required this.api, this.draft});
   final Api api;
+
+  /// An order that could not be saved, to fix and send again.
+  final Map<String, dynamic>? draft;
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -27,7 +31,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   String search = '';
   DateTime? date;
   TimeOfDay? time;
-  bool busy = false;
   String? error;
 
   bool get isParty => type == 'party';
@@ -35,7 +38,27 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   @override
   void initState() {
     super.initState();
+    restore();
     load();
+  }
+
+  void restore() {
+    final d = widget.draft;
+    if (d == null) return;
+    type = d['type'];
+    name.text = d['name'];
+    contact.text = d['contact'];
+    address.text = d['address'];
+    fee.text = '${d['deliveryFee']}';
+    money.text = '${d[isParty ? 'downpayment' : 'paid']}';
+    date = DateTime.tryParse('${d['_date']}');
+    final t = '${d['_time']}'.split(':');
+    if (t.length == 2) {
+      time = TimeOfDay(hour: int.parse(t[0]), minute: int.parse(t[1]));
+    }
+    for (final i in d['items'] as List) {
+      qty['${i['key']}'] = (i['qty'] as num).toInt();
+    }
   }
 
   @override
@@ -49,14 +72,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Future<void> load() async {
     setState(() => error = null);
     try {
+      // The last list shows at once, then the newest one takes its place
+      final old = await widget.api.saved('orderOptions');
+      if (mounted && old != null) setState(() => options = old);
       final r = await widget.api.orderOptions();
-      if (!mounted) return;
-      setState(() {
-        options = r;
-        qty.clear();
-      });
+      if (mounted) setState(() => options = r);
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted && options == null) setState(() => error = '$e');
     }
   }
 
@@ -98,36 +120,22 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       setState(() => error = 'Check the amounts.');
       return;
     }
-    setState(() {
-      busy = true;
-      error = null;
+    outbox.add('Order for ${name.text.trim()}', {
+      'action': 'saveOrder',
+      'requestId': requestId,
+      'type': type,
+      'name': name.text.trim(),
+      'contact': contact.text.trim(),
+      'address': address.text.trim(),
+      'schedule': schedule,
+      'items': items,
+      'deliveryFee': amount(fee),
+      if (isParty) 'downpayment': amount(money) else 'paid': amount(money),
+      // Only used to fill the form again if saving fails
+      '_date': dateKey(date!),
+      '_time': '${time!.hour}:${time!.minute}',
     });
-    try {
-      await widget.api.saveOrder({
-        'requestId': requestId,
-        'type': type,
-        'name': name.text.trim(),
-        'contact': contact.text.trim(),
-        'address': address.text.trim(),
-        'schedule': schedule,
-        'items': items,
-        'deliveryFee': amount(fee),
-        if (isParty) 'downpayment': amount(money) else 'paid': amount(money),
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Order saved.')));
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = e is ApiException
-              ? e.message
-              : 'No reply from the server. Check Orders before trying again.';
-        });
-      }
-    }
+    Navigator.of(context).pop(true);
   }
 
   Widget input(TextEditingController c, String label,
@@ -197,11 +205,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                           style: const TextStyle(color: Colors.red)),
                     ),
                   FilledButton.icon(
-                    onPressed: busy ? null : save,
+                    onPressed: save,
                     icon: const Icon(Icons.save),
-                    label: Text(busy
-                        ? 'Saving...'
-                        : 'Save order  •  ${peso(food + (amount(fee) < 0 ? 0 : amount(fee)))}'),
+                    label: Text(
+                        'Save order  •  ${peso(food + (amount(fee) < 0 ? 0 : amount(fee)))}'),
                   ),
                 ]),
               ),
