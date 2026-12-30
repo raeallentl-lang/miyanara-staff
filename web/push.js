@@ -26,6 +26,14 @@
   }
 
   window.miyanaraPushState = function () {
+    var agent = navigator.userAgent;
+    // Links opened inside Messenger or Facebook cannot receive notifications
+    if (/FBAN|FBAV|FB_IAB|Messenger|Instagram/.test(agent)) return 'in-app';
+    var ios = /iPhone|iPad|iPod/.test(agent) ||
+      (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+    var installed = navigator.standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+    if (ios && !installed) return 'ios-browser';
     return supported() ? Notification.permission : 'unsupported';
   };
 

@@ -26,7 +26,16 @@ class _MenuTabState extends State<MenuTab> {
   @override
   void initState() {
     super.initState();
-    run(widget.api.menu);
+    start();
+  }
+
+  /// Shows the last menu at once. Switches stay off until the new one arrives.
+  Future<void> start() async {
+    setState(() => busy = true);
+    final old = await widget.api.saved('menu');
+    if (!mounted) return;
+    if (old != null) setState(() => menu = old);
+    await run(widget.api.menu);
   }
 
   Future<void> run(Future<Map<String, dynamic>> Function() request,

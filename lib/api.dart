@@ -18,6 +18,7 @@ class ApiException implements Exception {
 class Api {
   static const _key = 'refreshToken';
   static const _cache = 'ordersCache';
+  static const _saved = 'saved:';
   String? _idToken;
   DateTime _expires = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -38,7 +39,7 @@ class Api {
       throw ApiException('Wrong email or password, or too many tries.');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    (await SharedPreferences.getInstance()).remove(_cache);
+    await _forget();
     await _save(data['idToken'], data['refreshToken'], data['expiresIn']);
   }
 
@@ -46,7 +47,29 @@ class Api {
     _idToken = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
-    await prefs.remove(_cache);
+    await _forget();
+  }
+
+  /// Removes everything kept on this phone for the last account.
+  Future<void> _forget() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in prefs.getKeys().toList()) {
+      if (k == _cache || k.startsWith(_saved)) await prefs.remove(k);
+    }
+  }
+
+  Future<Map<String, dynamic>> _keep(
+      String name, Map<String, dynamic> data) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_saved$name', jsonEncode(data));
+    return data;
+  }
+
+  /// The last answer kept under a name, to show while the new one loads.
+  Future<Map<String, dynamic>?> saved(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    final text = prefs.getString('$_saved$name');
+    return text == null ? null : jsonDecode(text) as Map<String, dynamic>;
   }
 
   Future<void> _save(String id, String refresh, String seconds) async {
@@ -174,11 +197,18 @@ class Api {
         if (foodTotal != null) 'foodTotal': foodTotal,
       });
 
-  Future<Map<String, dynamic>> menu() => _call({'action': 'menu'});
+  Future<Map<String, dynamic>> menu() async =>
+      _keep('menu', await _call({'action': 'menu'}));
 
   Future<Map<String, dynamic>> saveMenu(
-          List<Map<String, dynamic>> changes, bool confirm) =>
-      _call({'action': 'saveMenu', 'changes': changes, 'confirm': confirm});
+          List<Map<String, dynamic>> changes, bool confirm) async =>
+      _keep(
+          'menu',
+          await _call({
+            'action': 'saveMenu',
+            'changes': changes,
+            'confirm': confirm
+          }));
 
   Future<Map<String, dynamic>> saveCashier(String date, num amount) =>
       _call({'action': 'saveCashier', 'date': date, 'amount': amount});
@@ -197,8 +227,9 @@ class Api {
 
   Future<void> testPush() => _call({'action': 'testPush'});
 
-  Future<Map<String, dynamic>> expenses(String month) =>
-      _call({'action': 'expenses', 'month': month});
+  Future<Map<String, dynamic>> expenses(String month) async => _keep(
+      'expenses:$month',
+      await _call({'action': 'expenses', 'month': month}));
 
   Future<void> saveExpense(String id, String date, String item, num amount) =>
       _call({

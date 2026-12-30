@@ -49,6 +49,16 @@ class _ExpensesTabState extends State<ExpensesTab> {
     final asked = monthKey;
     setState(() => error = null);
     try {
+      if (items == null) {
+        final old = await widget.api.saved('expenses:$asked');
+        if (!mounted || asked != monthKey) return;
+        if (old != null) {
+          setState(() {
+            items = List<Map<String, dynamic>>.from(old['items']);
+            names = List<String>.from(old['names']);
+          });
+        }
+      }
       final r = await widget.api.expenses(asked);
       if (!mounted || asked != monthKey) return;
       setState(() {

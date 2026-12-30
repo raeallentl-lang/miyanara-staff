@@ -44,7 +44,16 @@
   <title>Miyanara Staff</title>
   <link rel="manifest" href="manifest.json">
 <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-messaging-compat.js"></script><script src="push.js"></script></head>
-<body>
+<body style="margin:0;background:#3E2A1F">
+  <div id="starting" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#CDBDB2;font-family:sans-serif">
+    <img src="logo.jpg" alt="" style="width:140px;border-radius:50%">
+    <p>Opening Miyanara Staff...</p>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      document.getElementById('starting').remove();
+    });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

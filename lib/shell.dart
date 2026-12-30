@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -31,6 +33,9 @@ class _ShellState extends State<Shell> {
   String? error;
   int index = 0;
   late final AppLifecycleListener lifecycle;
+  late final Timer timer;
+
+  void redraw() => setState(() {});
 
   @override
   void initState() {
@@ -40,16 +45,38 @@ class _ShellState extends State<Shell> {
     onPush(load);
     lifecycle = AppLifecycleListener(onResume: load);
     registerIfAllowed(widget.api);
+    ordersChanged.addListener(redraw);
+    // Keeps the lists fresh by itself while the app is on screen
+    timer = Timer.periodic(const Duration(minutes: 2), (_) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) {
+        load(quiet: true);
+      }
+    });
   }
 
   @override
   void dispose() {
     onPush(null);
     lifecycle.dispose();
+    timer.cancel();
+    ordersChanged.removeListener(redraw);
     super.dispose();
   }
 
-  Future<void> load() async {
+  /// A quiet load shows no progress bar and no error.
+  Future<void> load({bool quiet = false}) async {
+    if (quiet) {
+      if (loading || data == null) return;
+      try {
+        final result = await widget.api.orders();
+        // A normal load that started meanwhile is newer, so leave it to that one
+        if (mounted && !loading) setState(() => data = result);
+      } catch (e) {
+        debugPrint('Refresh: $e');
+      }
+      return;
+    }
     if (loading) {
       again = true; // something changed while loading, so load once more
       return;
@@ -160,8 +187,9 @@ class _ShellState extends State<Shell> {
     }
     final owner = d['role'] == 'owner';
     final orders = <Map<String, dynamic>>[
-      for (final o in d['party']) {...o as Map<String, dynamic>, 'kind': 'party'},
-      for (final o in d['lunch']) {...o as Map<String, dynamic>, 'kind': 'lunch'},
+      // The same maps each time, so a change shown early stays on screen
+      for (final o in d['party']) (o as Map<String, dynamic>)..['kind'] = 'party',
+      for (final o in d['lunch']) (o as Map<String, dynamic>)..['kind'] = 'lunch',
     ];
     final pages = <(String, IconData, Widget)>[
       ('Home', Icons.home, HomeTab(
@@ -366,6 +394,7 @@ class HomeTab extends StatelessWidget {
                 title: Text('$alert'),
               ),
             ),
+          PushBanner(api: api),
           if (sales != null) incomeCard(sales, s),
           Row(children: [
             stat(Icons.pending_actions, 'To confirm',

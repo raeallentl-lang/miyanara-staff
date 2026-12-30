@@ -39,12 +39,17 @@ String dayLabel(String date) {
   return '${_days[d.weekday - 1]}, ${_months[d.month - 1]} ${d.day}';
 }
 
+/// "13:00" as "1:00 PM".
+String clockText(String time) {
+  final hour = int.parse(time.substring(0, 2));
+  return '${hour % 12 == 0 ? 12 : hour % 12}:${time.substring(3)} ${hour < 12 ? 'AM' : 'PM'}';
+}
+
 String whenText(Map<String, dynamic> o) {
   final time = '${o['time'] ?? ''}';
   final day = dayLabel('${o['date'] ?? ''}');
   if (time.isEmpty) return day;
-  final hour = int.parse(time.substring(0, 2));
-  return '$day  •  ${hour % 12 == 0 ? 12 : hour % 12}:${time.substring(3)} ${hour < 12 ? 'AM' : 'PM'}';
+  return '$day  •  ${clockText(time)}';
 }
 
 bool isPending(Map<String, dynamic> o) => o['stage'] == 'PENDING';
@@ -183,11 +188,31 @@ class OrderCard extends StatelessWidget {
   }
 }
 
+/// Bumped when an order changes on screen before the server has answered.
+final ordersChanged = ValueNotifier<int>(0);
+
 Future<void> openOrder(BuildContext context, Api api,
     Map<String, dynamic> order, bool owner, Future<void> Function() onRefresh) async {
-  final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+  final messenger = ScaffoldMessenger.of(context);
+  final before = order['stage'];
+  final result = await Navigator.of(context).push<Object>(MaterialPageRoute(
       builder: (_) => OrderDetails(api: api, order: order, owner: owner)));
-  if (changed == true) await onRefresh();
+  if (result is Future) {
+    // Still saving: show the new progress now, undo it if the save fails
+    ordersChanged.value++;
+    try {
+      await result;
+    } catch (e) {
+      order['stage'] = before;
+      ordersChanged.value++;
+      messenger.showSnackBar(SnackBar(
+          content: Text(
+              '${order['name']}: NOT saved. ${e is ApiException ? e.message : 'Check the internet and try again.'}')));
+    }
+    await onRefresh();
+  } else if (result == true) {
+    await onRefresh();
+  }
 }
 
 /* ---------- Orders screen ---------- */
@@ -314,6 +339,14 @@ class _OrderDetailsState extends State<OrderDetails> {
     }
   }
 
+  /// Goes back at once and saves while you carry on. Only for progress
+  /// changes; anything that messages a customer or records money still waits.
+  void advance(String stage) {
+    final saving = widget.api.setStage(o, stage);
+    o['stage'] = stage;
+    Navigator.of(context).pop(saving);
+  }
+
   Future<void> ask(String question, String detail, String yes, String stage) async {
     final sure = await showDialog<bool>(
       context: context,
@@ -331,7 +364,12 @@ class _OrderDetailsState extends State<OrderDetails> {
         ],
       ),
     );
-    if (sure == true) await change(() => widget.api.setStage(o, stage));
+    if (sure != true || !mounted) return;
+    if (stage == 'REOPEN') {
+      await change(() => widget.api.setStage(o, stage));
+    } else {
+      advance(stage);
+    }
   }
 
   Future<void> pickDate() async {
@@ -433,8 +471,7 @@ class _OrderDetailsState extends State<OrderDetails> {
         final next = stage == 'CONFIRMED' ? 'PREPARING' : 'READY';
         buttons.add(OutlinedButton(
           style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50)),
-          onPressed:
-              busy ? null : () => change(() => widget.api.setStage(o, next)),
+          onPressed: busy ? null : () => advance(next),
           child: Text(next == 'PREPARING' ? 'Preparing' : 'Ready'),
         ));
       }

@@ -30,8 +30,28 @@ class Dish {
   return (text, 1);
 }
 
+bool toCook(Map<String, dynamic> o) =>
+    o['stage'] == 'CONFIRMED' || o['stage'] == 'PREPARING';
+
+/// The day's orders to cook, grouped by the time they are needed.
+/// Earliest first; orders without a time come last.
+List<(String, List<Map<String, dynamic>>)> byTime(
+    List<Map<String, dynamic>> orders, String day) {
+  final slots = <String, List<Map<String, dynamic>>>{};
+  for (final o in orders) {
+    if (o['date'] != day || !toCook(o)) continue;
+    (slots['${o['time'] ?? ''}'] ??= []).add(o);
+  }
+  final times = slots.keys.toList()
+    ..sort((a, b) => a.isEmpty || b.isEmpty
+        ? (a.isEmpty ? 1 : 0) - (b.isEmpty ? 1 : 0)
+        : a.compareTo(b));
+  return [for (final t in times) (t, slots[t]!)];
+}
+
 /// Dishes still to cook on one day: confirmed or being prepared.
-List<Dish> prepList(List<Map<String, dynamic>> orders, String day) {
+List<Dish> prepList(List<Map<String, dynamic>> orders, String day,
+    {bool withTime = true}) {
   final dishes = <String, Dish>{};
   void add(String name, int qty, String who) {
     final clean = name.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -42,12 +62,11 @@ List<Dish> prepList(List<Map<String, dynamic>> orders, String day) {
   }
 
   for (final o in orders) {
-    if (o['date'] != day ||
-        (o['stage'] != 'CONFIRMED' && o['stage'] != 'PREPARING')) {
-      continue;
-    }
+    if (o['date'] != day || !toCook(o)) continue;
     final time = '${o['time'] ?? ''}';
-    final who = time.isEmpty ? '${o['name']}' : '${o['name']}, $time';
+    final who = time.isEmpty || !withTime
+        ? '${o['name']}'
+        : '${o['name']}, ${clockText(time)}';
     if (o['kind'] == 'party') {
       for (final line in '${o['items']}'.split('\n')) {
         final (name, qty) = readLine(line);
@@ -75,6 +94,24 @@ class KitchenScreen extends StatefulWidget {
 
 class _KitchenScreenState extends State<KitchenScreen> {
   String day = todayKey();
+  bool timed = true;
+
+  Widget dishCard(Dish d, [String slot = '']) => Card(
+        child: ExpansionTile(
+          key: ValueKey('$day|$slot|${d.name}'),
+          shape: const Border(),
+          title: Text(d.name,
+              style:
+                  const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          trailing: Text('× ${d.qty}',
+              style: const TextStyle(
+                  fontSize: 22, fontWeight: FontWeight.bold, color: brown)),
+          children: [
+            for (final who in d.orders)
+              ListTile(dense: true, title: Text(who)),
+          ],
+        ),
+      );
 
   Future<void> pick() async {
     final now = DateTime.now();
@@ -111,6 +148,15 @@ class _KitchenScreenState extends State<KitchenScreen> {
               onSelected: (_) => pick()),
         ]),
         const SizedBox(height: 10),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('By time')),
+            ButtonSegment(value: false, label: Text('Whole day')),
+          ],
+          selected: {timed},
+          onSelectionChanged: (v) => setState(() => timed = v.first),
+        ),
+        const SizedBox(height: 10),
         if (waiting > 0)
           Card(
             color: const Color(0xFFFFE8C2),
@@ -124,24 +170,14 @@ class _KitchenScreenState extends State<KitchenScreen> {
           const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: Text('Nothing to cook for this day.'))),
-        for (final d in dishes)
-          Card(
-            child: ExpansionTile(
-              shape: const Border(),
-              title: Text(d.name,
-                  style: const TextStyle(
-                      fontSize: 17, fontWeight: FontWeight.bold)),
-              trailing: Text('× ${d.qty}',
-                  style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: brown)),
-              children: [
-                for (final who in d.orders)
-                  ListTile(dense: true, title: Text(who)),
-              ],
-            ),
-          ),
+        if (!timed)
+          for (final d in dishes) dishCard(d)
+        else
+          for (final (time, list) in byTime(widget.orders, day)) ...[
+            heading(
+                '${time.isEmpty ? 'No time set' : clockText(time)}  •  ${list.length} order${list.length == 1 ? '' : 's'}'),
+            for (final d in prepList(list, day, withTime: false)) dishCard(d, time),
+          ],
       ])),
     );
   }
