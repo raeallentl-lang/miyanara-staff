@@ -90,8 +90,8 @@ class _CashierDialogState extends State<CashierDialog> {
           const SizedBox(height: 10),
           Text(
               saved == null
-                  ? 'Walk-in sales only. Leave out Messenger orders, which are already counted.'
-                  : 'Already saved: ${peso(saved)}. A new amount replaces it. Leave out Messenger orders.',
+                  ? 'Include all lunch sales. Leave out party trays, which are counted from their payments.'
+                  : 'Already saved: ${peso(saved)}. A new amount replaces it. Include lunch, leave out party trays.',
               style: const TextStyle(fontSize: 12, color: muted)),
           if (error != null)
             Padding(

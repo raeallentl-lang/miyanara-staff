@@ -15,6 +15,7 @@ import 'orders.dart';
 import 'push.dart';
 import 'reports.dart';
 import 'staff.dart';
+import 'staff_home.dart';
 import 'theme.dart';
 
 /// Loads data once and shows the screens allowed for the signed-in role.
@@ -191,13 +192,22 @@ class _ShellState extends State<Shell> {
       for (final o in d['party']) (o as Map<String, dynamic>)..['kind'] = 'party',
       for (final o in d['lunch']) (o as Map<String, dynamic>)..['kind'] = 'lunch',
     ];
+    // Told after this frame, so an open kitchen list can redraw itself
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => liveOrders.value = orders);
     final pages = <(String, IconData, Widget)>[
-      ('Home', Icons.home, HomeTab(
-          api: widget.api,
-          summary: d['summary'],
-          orders: orders,
-          owner: owner,
-          onRefresh: load)),
+      (
+        'Home',
+        Icons.home,
+        owner
+            ? HomeTab(
+                api: widget.api,
+                summary: d['summary'],
+                orders: orders,
+                owner: owner,
+                onRefresh: load)
+            : StaffHome(api: widget.api, orders: orders, onRefresh: load)
+      ),
       ('Orders', Icons.receipt_long, OrdersTab(
           api: widget.api, orders: orders, owner: owner, onRefresh: load)),
       (
@@ -320,11 +330,29 @@ class HomeTab extends StatelessWidget {
         ),
       );
 
-  num total(Map<String, dynamic> p) =>
-      (p['party'] as num) + (p['lunch'] as num) + (p['cashier'] as num? ?? 0);
+  Widget income(String label, String value, [String? note]) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(color: tan, fontSize: 12)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(value,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold)),
+          ),
+          if (note != null)
+            Text(note, style: const TextStyle(color: tan, fontSize: 11)),
+        ]),
+      );
 
+  /// Two separate figures. Lunch sales are part of the cashier total, so
+  /// lunch payments are never added on their own.
   Widget incomeCard(Map<String, dynamic> sales, Map<String, dynamic>? s) {
-    final income = total(sales['today']);
+    final party = sales['today']['party'] as num;
+    final cashier = sales['today']['cashier'] as num? ?? 0;
+    final entered = (s?['cashierDays'] as Map?)?[s?['today']] != null;
     final spent = (s?['expenses']?['today'] as num?) ?? 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -334,14 +362,19 @@ class HomeTab extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text("Today's income",
-            style: TextStyle(color: tan, fontSize: 12)),
-        Text(peso(income),
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 26,
-                fontWeight: FontWeight.bold)),
-        Text('Expenses ${peso(spent)}  •  Left ${peso(income - spent)}',
+        const Text("TODAY'S SALES",
+            style: TextStyle(
+                color: tan, fontSize: 11, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          income('Party trays', peso(party)),
+          const SizedBox(width: 12),
+          income('Cashier (with lunch)', peso(cashier),
+              entered ? null : 'Not entered yet'),
+        ]),
+        const Divider(color: caramel, height: 20),
+        Text(
+            'Expenses ${peso(spent)}  •  Left ${peso(party + cashier - spent)}',
             style: const TextStyle(color: tan, fontSize: 12)),
       ]),
     );

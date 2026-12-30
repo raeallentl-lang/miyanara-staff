@@ -95,17 +95,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<Widget> results() {
     final d = data!;
     final income = d['income'] as Map<String, dynamic>;
-    final total = (income['party'] as num) +
-        (income['lunch'] as num) +
-        (income['cashier'] as num);
+    // Lunch sales are part of the cashier total
+    final total =
+        (income['party'] as num) + (income['cashier'] as num);
     final spent = d['spent'] as num;
     final days = List<Map<String, dynamic>>.from(d['days']);
     final best = List<Map<String, dynamic>>.from(d['best']);
     return [
       box([
         line('Party tray payments', income['party']),
-        line('Lunch payments', income['lunch']),
-        line('Cashier sales', income['cashier']),
+        line('Cashier sales (with lunch)', income['cashier']),
         const Divider(),
         line('Total income', total),
         line('Expenses', spent),

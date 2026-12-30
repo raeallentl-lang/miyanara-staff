@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'orders.dart';
@@ -84,6 +86,33 @@ List<Dish> prepList(List<Map<String, dynamic>> orders, String day,
     ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 }
 
+/// The newest orders, so an open kitchen list keeps up with refreshes.
+final liveOrders = ValueNotifier<List<Map<String, dynamic>>>(const []);
+
+String timeText(DateTime t) =>
+    '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
+
+/// Minutes from now until a time today; below zero once it has passed.
+int minutesLeft(String time, DateTime now) =>
+    int.parse(time.substring(0, 2)) * 60 +
+    int.parse(time.substring(3)) -
+    (now.hour * 60 + now.minute);
+
+String _span(int minutes) {
+  final h = minutes ~/ 60, m = minutes % 60;
+  if (h == 0) return '$m min';
+  return m == 0 ? '$h hr' : '$h hr $m min';
+}
+
+Widget dueBadge(int left) {
+  if (left < 0) {
+    return badge('LATE ${_span(-left)}', Colors.red.shade700, Colors.white);
+  }
+  if (left == 0) return badge('DUE NOW', Colors.red.shade700, Colors.white);
+  return badge('in ${_span(left)}',
+      left <= 60 ? const Color(0xFFFFD9A8) : const Color(0xFFE6E2DF));
+}
+
 /// For everyone. It never shows prices.
 class KitchenScreen extends StatefulWidget {
   const KitchenScreen({super.key, required this.orders});
@@ -95,6 +124,64 @@ class KitchenScreen extends StatefulWidget {
 class _KitchenScreenState extends State<KitchenScreen> {
   String day = todayKey();
   bool timed = true;
+  late final Timer clock;
+  late List<Map<String, dynamic>> orders =
+      liveOrders.value.isEmpty ? widget.orders : liveOrders.value;
+
+  void update() => setState(() => orders = liveOrders.value);
+
+  @override
+  void initState() {
+    super.initState();
+    liveOrders.addListener(update);
+    clock = Timer.periodic(
+        const Duration(seconds: 30), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    liveOrders.removeListener(update);
+    clock.cancel();
+    super.dispose();
+  }
+
+  Widget slotHeader(String time, int count, bool next, DateTime now) {
+    final today = day == todayKey();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+      child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(time.isEmpty ? 'No time set' : clockText(time),
+                style: const TextStyle(
+                    fontSize: 20, fontWeight: FontWeight.bold, color: brown)),
+            if (today && time.isNotEmpty) dueBadge(minutesLeft(time, now)),
+            if (next) badge('NEXT', espresso, Colors.white),
+            Text('$count order${count == 1 ? '' : 's'}',
+                style: const TextStyle(color: muted)),
+          ]),
+    );
+  }
+
+  List<Widget> slots(DateTime now) {
+    final out = <Widget>[];
+    var marked = false;
+    for (final (time, list) in byTime(orders, day)) {
+      // The first time still ahead of us today
+      final next = !marked &&
+          day == todayKey() &&
+          time.isNotEmpty &&
+          minutesLeft(time, now) >= 0;
+      if (next) marked = true;
+      out.add(slotHeader(time, list.length, next, now));
+      for (final d in prepList(list, day, withTime: false)) {
+        out.add(dishCard(d, time));
+      }
+    }
+    return out;
+  }
 
   Widget dishCard(Dish d, [String slot = '']) => Card(
         child: ExpansionTile(
@@ -125,14 +212,21 @@ class _KitchenScreenState extends State<KitchenScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dishes = prepList(widget.orders, day);
-    final waiting = widget.orders
+    final now = DateTime.now();
+    final dishes = prepList(orders, day);
+    final waiting = orders
         .where((o) => o['date'] == day && o['stage'] == 'PENDING')
         .length;
     final other = day != todayKey() && day != todayKey(1);
     return Scaffold(
       appBar: AppBar(title: const Text('Kitchen prep list')),
       body: centered(ListView(padding: const EdgeInsets.all(14), children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+          child: Text('Now ${clockText(timeText(now))}',
+              style:
+                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
         Wrap(spacing: 8, children: [
           ChoiceChip(
               label: const Text('Today'),
@@ -173,11 +267,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         if (!timed)
           for (final d in dishes) dishCard(d)
         else
-          for (final (time, list) in byTime(widget.orders, day)) ...[
-            heading(
-                '${time.isEmpty ? 'No time set' : clockText(time)}  •  ${list.length} order${list.length == 1 ? '' : 's'}'),
-            for (final d in prepList(list, day, withTime: false)) dishCard(d, time),
-          ],
+          ...slots(now),
       ])),
     );
   }
