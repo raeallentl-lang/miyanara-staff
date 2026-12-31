@@ -346,6 +346,7 @@ class OrderDetails extends StatefulWidget {
 
 class _OrderDetailsState extends State<OrderDetails> {
   bool busy = false;
+  String? moving; // the step just slid to, while its animation plays
   Map<String, dynamic> get o => widget.order;
   bool get isParty => o['kind'] == 'party';
 
@@ -493,35 +494,46 @@ class _OrderDetailsState extends State<OrderDetails> {
                 ? 'Slide to confirm changes'
                 : 'Slide to confirm order',
         color: brown,
+        doneLabel: noDate ? 'Pick the date' : 'Check and send',
         onDone: busy ? null : (noDate ? pickDate : confirm),
       );
     } else if (isOpen(o) && stage != 'PENDING') {
-      final (label, icon, color, next) = switch (stage) {
+      final (label, doneLabel, icon, color, next) = switch (stage) {
         'CONFIRMED' => (
-            'Slide: start preparing',
+            'Slide to start cooking',
+            'Now preparing',
             Icons.soup_kitchen,
             const Color(0xFF3D6FA5),
             'PREPARING'
           ),
         'PREPARING' => (
-            'Slide: order is ready',
+            'Slide when it is ready',
+            'Order ready',
             Icons.shopping_bag,
             const Color(0xFF2E7D54),
             'READY'
           ),
-        _ => ('Slide: done, thank customer', Icons.done_all, espresso, 'DONE'),
+        _ => (
+            'Slide to finish order',
+            'All done!',
+            Icons.done_all,
+            espresso,
+            'DONE'
+          ),
       };
       slider = SlideAction(
         key: ValueKey(next),
         icon: icon,
         label: label,
         color: color,
+        doneLabel: doneLabel,
+        onCommit: () => setState(() => moving = next),
         onDone: busy ? null : () => advance(next),
       );
       // Skipping ahead still asks first
       if (next != 'DONE') {
         shortcut = TextButton(
-          onPressed: busy
+          onPressed: busy || moving != null
               ? null
               : () => ask(
                   'Is this order already done?',
@@ -554,7 +566,10 @@ class _OrderDetailsState extends State<OrderDetails> {
                 '${i['subtotal'] == null ? '' : '  ${peso(i['subtotal'])}'}'
                 '${'${i['note']}'.isEmpty ? '' : ' (${i['note']})'}')
             .join('\n');
-    return Scaffold(
+    // Back waits for the short success animation, so the change is not lost
+    return PopScope(
+      canPop: moving == null,
+      child: Scaffold(
       appBar: AppBar(title: Text('${o['name']}')),
       bottomNavigationBar: actions(),
       body: centered(ListView(padding: const EdgeInsets.all(14), children: [
@@ -562,7 +577,7 @@ class _OrderDetailsState extends State<OrderDetails> {
         Align(alignment: Alignment.centerLeft, child: stageChip(o)),
         if (o['stage'] != 'CANCELLED') ...[
           const SizedBox(height: 12),
-          StageSteps(stage: '${o['stage']}'),
+          StageSteps(stage: moving ?? '${o['stage']}'),
         ],
         const SizedBox(height: 12),
         section('Needed on', [
@@ -631,7 +646,7 @@ class _OrderDetailsState extends State<OrderDetails> {
                 style: const TextStyle(color: Colors.red)),
           ),
       ])),
-    );
+    ));
   }
 }
 
