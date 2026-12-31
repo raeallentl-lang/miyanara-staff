@@ -135,7 +135,8 @@ class Api {
   Future<void> setDate(Map<String, dynamic> o, String date, String time) =>
       _call({'action': 'setDate', ..._ref(o), 'date': date, 'time': time});
 
-  Future<void> setStage(Map<String, dynamic> o, String stage) =>
+  Future<Map<String, dynamic>> setStage(
+          Map<String, dynamic> o, String stage) =>
       _call({'action': 'setStage', ..._ref(o), 'stage': stage});
 
   Future<Map<String, dynamic>> send(Map<String, dynamic> request) =>

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 import 'edit_order.dart';
 import 'payments.dart';
+import 'slide.dart';
 import 'theme.dart';
 import 'web_link.dart';
 
@@ -201,7 +202,8 @@ Future<void> openOrder(BuildContext context, Api api,
     // Still saving: show the new progress now, undo it if the save fails
     ordersChanged.value++;
     try {
-      await result;
+      final reply = await result;
+      if (reply is Map) _toldCustomer(messenger, '${order['name']}', reply);
     } catch (e) {
       order['stage'] = before;
       ordersChanged.value++;
@@ -213,6 +215,30 @@ Future<void> openOrder(BuildContext context, Api api,
   } else if (result == true) {
     await onRefresh();
   }
+}
+
+/// Says whether the thank-you reached the customer.
+void _toldCustomer(ScaffoldMessengerState messenger, String name, Map reply) {
+  final (text, copy) = switch (reply['thanked']) {
+    'sent' => ('Thank-you message sent to $name.', null),
+    'test' => ('Test mode: the thank-you went to your own chat.', null),
+    'no_chat' => ('$name has no Messenger chat, so no message was sent.', null),
+    'refused' => (
+        'Order done, but Messenger did not deliver the thank-you to $name.',
+        reply['message']
+      ),
+    _ => (null, null),
+  };
+  if (text == null) return;
+  messenger.showSnackBar(SnackBar(
+    content: Text(text),
+    duration: Duration(seconds: copy == null ? 4 : 10),
+    action: copy == null
+        ? null
+        : SnackBarAction(
+            label: 'Copy message',
+            onPressed: () => Clipboard.setData(ClipboardData(text: '$copy'))),
+  ));
 }
 
 /* ---------- Orders screen ---------- */
@@ -451,52 +477,68 @@ class _OrderDetailsState extends State<OrderDetails> {
         ),
       );
 
+  /// The next step is a slider, so a stray tap changes nothing.
   Widget? actions() {
     final stage = o['stage'];
-    final buttons = <Widget>[];
+    Widget? slider;
+    Widget? shortcut;
     // A changed order can only be confirmed again by the owner
     if (stage == 'PENDING' && isParty && (widget.owner || o['edited'] != true)) {
       final noDate = '${o['date']}'.isEmpty;
-      buttons.add(FilledButton.icon(
-        onPressed: busy ? null : (noDate ? pickDate : confirm),
-        icon: Icon(noDate ? Icons.event : Icons.check_circle),
-        label: Text(noDate
-            ? 'Set the date first'
+      slider = SlideAction(
+        icon: noDate ? Icons.event : Icons.check_circle,
+        label: noDate
+            ? 'Slide to set the date'
             : o['edited'] == true
-                ? 'Confirm and send final order'
-                : 'Confirm order'),
-      ));
+                ? 'Slide to confirm changes'
+                : 'Slide to confirm order',
+        color: brown,
+        onDone: busy ? null : (noDate ? pickDate : confirm),
+      );
     } else if (isOpen(o) && stage != 'PENDING') {
-      if (stage == 'CONFIRMED' || stage == 'PREPARING') {
-        final next = stage == 'CONFIRMED' ? 'PREPARING' : 'READY';
-        buttons.add(OutlinedButton(
-          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50)),
-          onPressed: busy ? null : () => advance(next),
-          child: Text(next == 'PREPARING' ? 'Preparing' : 'Ready'),
-        ));
+      final (label, icon, color, next) = switch (stage) {
+        'CONFIRMED' => (
+            'Slide: start preparing',
+            Icons.soup_kitchen,
+            const Color(0xFF3D6FA5),
+            'PREPARING'
+          ),
+        'PREPARING' => (
+            'Slide: order is ready',
+            Icons.shopping_bag,
+            const Color(0xFF2E7D54),
+            'READY'
+          ),
+        _ => ('Slide: done, thank customer', Icons.done_all, espresso, 'DONE'),
+      };
+      slider = SlideAction(
+        key: ValueKey(next),
+        icon: icon,
+        label: label,
+        color: color,
+        onDone: busy ? null : () => advance(next),
+      );
+      // Skipping ahead still asks first
+      if (next != 'DONE') {
+        shortcut = TextButton(
+          onPressed: busy
+              ? null
+              : () => ask(
+                  'Is this order already done?',
+                  '${o['name']}\n${whenText(o)}\nThe customer gets a thank-you message.',
+                  'Yes, it is done',
+                  'DONE'),
+          child: const Text('Skip to Done'),
+        );
       }
-      buttons.add(FilledButton.icon(
-        onPressed: busy
-            ? null
-            : () => ask(
-                'Are you sure this order is done?',
-                '${o['name']}\n${whenText(o)}',
-                'Yes, it is done',
-                'DONE'),
-        icon: const Icon(Icons.done_all),
-        label: const Text('Order done'),
-      ));
     }
-    if (buttons.isEmpty) return null;
+    if (slider == null) return null;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(children: [
-          for (var i = 0; i < buttons.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: buttons[i]),
-          ],
-        ]),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [slider, if (shortcut != null) shortcut]),
       ),
     );
   }
@@ -518,6 +560,10 @@ class _OrderDetailsState extends State<OrderDetails> {
       body: centered(ListView(padding: const EdgeInsets.all(14), children: [
         if (busy) const LinearProgressIndicator(),
         Align(alignment: Alignment.centerLeft, child: stageChip(o)),
+        if (o['stage'] != 'CANCELLED') ...[
+          const SizedBox(height: 12),
+          StageSteps(stage: '${o['stage']}'),
+        ],
         const SizedBox(height: 12),
         section('Needed on', [
           row('Date and time', whenText(o),
